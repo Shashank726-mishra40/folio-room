@@ -1,0 +1,686 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated/client"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_DIRECT_URL")
+}
+
+enum UserRole {
+  reader
+  author
+  admin
+}
+
+enum UserStatus {
+  active
+  suspended
+}
+
+enum OAuthProvider {
+  google
+}
+
+enum EmailTokenPurpose {
+  verify
+  reset
+}
+
+enum BookStatus {
+  draft
+  in_review
+  published
+  archived
+}
+
+enum BookFormatType {
+  hardcover
+  paperback
+  ebook
+}
+
+enum BookFileKind {
+  ebook_pdf
+  sample_pdf
+}
+
+enum CouponType {
+  percent
+  flat
+}
+
+enum OrderStatus {
+  pending
+  paid
+  failed
+  refunded
+  partially_refunded
+  fulfilled
+  cancelled
+  review_required
+}
+
+enum TaxLineKind {
+  cgst
+  sgst
+  igst
+  vat
+}
+
+enum PaymentEventStatus {
+  received
+  processed
+  failed
+}
+
+enum RentalStatus {
+  pending_payment
+  active
+  ended
+  cancelled
+  refunded
+}
+
+enum RentalEventType {
+  created
+  paid
+  extended
+  expired
+  refunded
+  cancelled
+}
+
+enum ReviewStatus {
+  pending
+  approved
+  rejected
+}
+
+enum LedgerSourceType {
+  order_item
+  rental
+  payout
+  refund
+  adjustment
+}
+
+enum PayoutStatus {
+  requested
+  processing
+  paid
+  failed
+}
+
+enum LegalSlug {
+  terms
+  privacy
+  refund
+  shipping
+}
+
+model User {
+  id              String     @id @db.Uuid
+  name            String
+  email           String     @unique
+  passwordHash    String?    @map("password_hash")
+  emailVerifiedAt DateTime?  @map("email_verified_at")
+  role            UserRole   @default(reader)
+  status          UserStatus @default(active)
+  locale          String     @default("en-IN")
+  timezone        String     @default("Asia/Kolkata")
+  lastLoginAt     DateTime?  @map("last_login_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  oauthAccounts OAuthAccount[]
+  sessions      Session[]
+  emailTokens   EmailToken[]
+  author        Author?
+  carts         Cart[]
+  shelfItems    ShelfItem[]
+  orders        Order[]
+  entitlements  Entitlement[]
+  rentals       Rental[]
+  reviews       Review[]
+
+  @@map("users")
+}
+
+model OAuthAccount {
+  id             String        @id @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  provider       OAuthProvider
+  providerUserId String        @map("provider_user_id")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+model Session {
+  id               String    @id @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  familyId         String    @map("family_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  userAgent        String    @map("user_agent")
+  ipHash           String    @map("ip_hash")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model EmailToken {
+  id        String            @id @db.Uuid
+  userId    String            @map("user_id") @db.Uuid
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique @map("token_hash")
+  expiresAt DateTime          @map("expires_at")
+  usedAt    DateTime?         @map("used_at")
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_tokens")
+}
+
+model Author {
+  id                     String   @id @db.Uuid
+  userId                 String   @unique @map("user_id") @db.Uuid
+  displayName            String   @map("display_name")
+  bio                    String
+  avatarKey              String?  @map("avatar_key")
+  payoutDetailsEncrypted String?  @map("payout_details_encrypted")
+  isVerified             Boolean  @default(false) @map("is_verified")
+  commissionBps          Int?     @map("commission_bps")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  books        Book[]
+  payoutLedger PayoutLedger[]
+  payouts      Payout[]
+
+  @@map("authors")
+}
+
+model Category {
+  id        String   @id @db.Uuid
+  slug      String   @unique
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  books Book[]
+
+  @@map("categories")
+}
+
+model Book {
+  id             String     @id @db.Uuid
+  authorId       String     @map("author_id") @db.Uuid
+  slug           String     @unique
+  title          String
+  categoryId     String     @map("category_id") @db.Uuid
+  year           Int
+  pages          Int
+  edition        String
+  curatorScore   Decimal    @map("curator_score") @db.Decimal(2, 1)
+  note           String
+  coverKey       String     @map("cover_key")
+  spineColour    String     @map("spine_colour")
+  endpaperColour String     @map("endpaper_colour")
+  status         BookStatus @default(draft)
+  publishedAt    DateTime?  @map("published_at")
+  deletedAt      DateTime?  @map("deleted_at")
+  searchVector   Unsupported("tsvector")? @map("search_vector")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  author       Author        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  category     Category      @relation(fields: [categoryId], references: [id])
+  formats      BookFormat[]
+  samples      BookSample[]
+  files        BookFile[]
+  shelfItems   ShelfItem[]
+  orderItems   OrderItem[]
+  entitlements Entitlement[]
+  rentalOffer  RentalOffer?
+  rentals      Rental[]
+  reviews      Review[]
+
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([status, publishedAt])
+  @@map("books")
+}
+
+model BookFormat {
+  id         String         @id @db.Uuid
+  bookId     String         @map("book_id") @db.Uuid
+  type       BookFormatType
+  pricePaise Int            @map("price_paise")
+  currency   String         @default("INR")
+  stock      Int?
+  isActive   Boolean        @default(true) @map("is_active")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  book         Book           @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  priceHistory PriceHistory[]
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+  entitlements Entitlement[]
+
+  @@unique([bookId, type])
+  @@index([bookId])
+  @@map("book_formats")
+}
+
+model BookSample {
+  id            String   @id @db.Uuid
+  bookId        String   @map("book_id") @db.Uuid
+  pageNumber    Int      @map("page_number")
+  content       String
+  watermarkText String   @map("watermark_text")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, pageNumber])
+  @@index([bookId])
+  @@map("book_samples")
+}
+
+model BookFile {
+  id         String       @id @db.Uuid
+  bookId     String       @map("book_id") @db.Uuid
+  kind       BookFileKind
+  storageKey String       @map("storage_key")
+  sha256     String
+  sizeBytes  Int          @map("size_bytes")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@index([bookId])
+  @@map("book_files")
+}
+
+model PriceHistory {
+  id            String   @id @db.Uuid
+  bookFormatId  String   @map("book_format_id") @db.Uuid
+  oldPricePaise Int      @map("old_price_paise")
+  newPricePaise Int      @map("new_price_paise")
+  changedBy     String   @map("changed_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  bookFormat BookFormat @relation(fields: [bookFormatId], references: [id], onDelete: Cascade)
+
+  @@index([bookFormatId])
+  @@map("price_history")
+}
+
+model Cart {
+  id             String   @id @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  guestTokenHash String?  @unique @map("guest_token_hash")
+  couponCode     String?  @map("coupon_code")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  @@index([userId])
+  @@map("carts")
+}
+
+model CartItem {
+  id           String   @id @db.Uuid
+  cartId       String   @map("cart_id") @db.Uuid
+  bookFormatId String   @map("book_format_id") @db.Uuid
+  quantity     Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  cart       Cart       @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  bookFormat BookFormat @relation(fields: [bookFormatId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, bookFormatId])
+  @@index([cartId])
+  @@index([bookFormatId])
+  @@map("cart_items")
+}
+
+model ShelfItem {
+  userId    String   @map("user_id") @db.Uuid
+  bookId    String   @map("book_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@id([userId, bookId])
+  @@index([userId])
+  @@index([bookId])
+  @@map("shelf_items")
+}
+
+model Coupon {
+  id                String     @id @db.Uuid
+  code              String     @unique
+  type              CouponType
+  value             Int
+  minOrderPaise     Int        @default(0) @map("min_order_paise")
+  maxUses           Int        @default(100) @map("max_uses")
+  usesCount         Int        @default(0) @map("uses_count")
+  startsAt          DateTime?  @map("starts_at")
+  endsAt            DateTime?  @map("ends_at")
+  applicableBookIds Json?      @map("applicable_book_ids")
+  isActive          Boolean    @default(true) @map("is_active")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  @@map("coupons")
+}
+
+model Order {
+  id               String      @id @db.Uuid
+  userId           String      @map("user_id") @db.Uuid
+  number           String      @unique
+  status           OrderStatus @default(pending)
+  subtotalPaise    Int         @map("subtotal_paise")
+  discountPaise    Int         @default(0) @map("discount_paise")
+  taxPaise         Int         @default(0) @map("tax_paise")
+  totalPaise       Int         @map("total_paise")
+  currency         String      @default("INR")
+  couponCode       String?     @map("coupon_code")
+  gateway          String
+  gatewayOrderId   String      @unique @map("gateway_order_id")
+  gatewayPaymentId String?     @unique @map("gateway_payment_id")
+  shippingAddress  String?     @map("shipping_address")
+  shippingStatus   String?     @map("shipping_status")
+  trackingNumber   String?     @map("tracking_number")
+  paidAt           DateTime?   @map("paid_at")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items         OrderItem[]
+  taxLines      TaxLine[]
+  paymentEvents PaymentEvent[]
+
+  @@index([userId, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String   @id @db.Uuid
+  orderId        String   @map("order_id") @db.Uuid
+  bookId         String   @map("book_id") @db.Uuid
+  bookFormatId   String?  @map("book_format_id") @db.Uuid
+  titleSnapshot  String   @map("title_snapshot")
+  unitPricePaise Int      @map("unit_price_paise")
+  quantity       Int
+  lineTaxPaise   Int      @map("line_tax_paise")
+  lineTotalPaise Int      @map("line_total_paise")
+  commissionPaise Int     @map("commission_paise")
+  authorNetPaise Int      @map("author_net_paise")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  book         Book          @relation(fields: [bookId], references: [id])
+  bookFormat   BookFormat?   @relation(fields: [bookFormatId], references: [id])
+  entitlements Entitlement[]
+  rentals      Rental[]
+
+  @@index([orderId])
+  @@index([bookId])
+  @@index([bookFormatId])
+  @@map("order_items")
+}
+
+model TaxLine {
+  id          String      @id @db.Uuid
+  orderId     String      @map("order_id") @db.Uuid
+  kind        TaxLineKind
+  rateBps     Int         @map("rate_bps")
+  amountPaise Int         @map("amount_paise")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("tax_lines")
+}
+
+model PaymentEvent {
+  id          String             @id @db.Uuid
+  gateway     String
+  eventId     String             @unique @map("event_id")
+  type        String
+  orderId     String?            @map("order_id") @db.Uuid
+  payloadHash String             @map("payload_hash")
+  receivedAt  DateTime           @default(now()) @map("received_at")
+  processedAt DateTime?          @map("processed_at")
+  status      PaymentEventStatus @default(received)
+  retryCount  Int                @default(0) @map("retry_count")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([eventId])
+  @@map("payment_events")
+}
+
+model Entitlement {
+  id            String    @id @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  bookId        String    @map("book_id") @db.Uuid
+  bookFormatId  String    @map("book_format_id") @db.Uuid
+  orderItemId   String    @map("order_item_id") @db.Uuid
+  grantedAt     DateTime  @default(now()) @map("granted_at")
+  revokedAt     DateTime? @map("revoked_at")
+  downloadCount Int       @default(0) @map("download_count")
+  downloadLimit Int       @default(5) @map("download_limit")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book       Book       @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  bookFormat BookFormat @relation(fields: [bookFormatId], references: [id], onDelete: Cascade)
+  orderItem  OrderItem  @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([bookId])
+  @@index([bookFormatId])
+  @@index([orderItemId])
+  @@map("entitlements")
+}
+
+model RentalOffer {
+  id        String   @id @db.Uuid
+  bookId    String   @unique @map("book_id") @db.Uuid
+  isEnabled Boolean  @default(false) @map("is_enabled")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  book  Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  plans RentalPlan[]
+
+  @@map("rental_offers")
+}
+
+model RentalPlan {
+  id           String   @id @db.Uuid
+  offerId      String   @map("offer_id") @db.Uuid
+  durationDays Int      @map("duration_days")
+  pricePaise   Int      @map("price_paise")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  offer   RentalOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  rentals Rental[]
+
+  @@index([offerId])
+  @@map("rental_plans")
+}
+
+model Rental {
+  id           String       @id @db.Uuid
+  userId       String       @map("user_id") @db.Uuid
+  bookId       String       @map("book_id") @db.Uuid
+  planId       String       @map("plan_id") @db.Uuid
+  chainId      String       @map("chain_id") @db.Uuid
+  pricePaise   Int          @map("price_paise")
+  durationDays Int          @map("duration_days")
+  startsAt     DateTime?    @map("starts_at")
+  endsAt       DateTime?    @map("ends_at")
+  status       RentalStatus @default(pending_payment)
+  orderItemId  String?      @map("order_item_id") @db.Uuid
+  reminderSent Boolean      @default(false) @map("reminder_sent")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  plan      RentalPlan    @relation(fields: [planId], references: [id])
+  orderItem OrderItem?    @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  events    RentalEvent[]
+
+  @@index([userId, bookId, status])
+  @@index([endsAt])
+  @@index([planId])
+  @@index([orderItemId])
+  @@map("rentals")
+}
+
+model RentalEvent {
+  id        String          @id @db.Uuid
+  rentalId  String          @map("rental_id") @db.Uuid
+  type      RentalEventType
+  payload   Json
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+
+  rental Rental @relation(fields: [rentalId], references: [id], onDelete: Cascade)
+
+  @@index([rentalId])
+  @@map("rental_events")
+}
+
+model Review {
+  id               String       @id @db.Uuid
+  userId           String       @map("user_id") @db.Uuid
+  bookId           String       @map("book_id") @db.Uuid
+  rating           Int
+  body             String
+  authorReply      String?      @map("author_reply")
+  verifiedPurchase Boolean      @default(false) @map("verified_purchase")
+  status           ReviewStatus @default(pending)
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@index([bookId])
+  @@map("reviews")
+}
+
+model PayoutLedger {
+  id          String           @id @db.Uuid
+  authorId    String           @map("author_id") @db.Uuid
+  sourceType  LedgerSourceType @map("source_type")
+  sourceId    String           @map("source_id") @db.Uuid
+  amountPaise Int              @map("amount_paise")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  author Author @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([authorId])
+  @@map("payout_ledger")
+}
+
+model Payout {
+  id          String       @id @db.Uuid
+  authorId    String       @map("author_id") @db.Uuid
+  amountPaise Int          @map("amount_paise")
+  status      PayoutStatus @default(requested)
+  reference   String?
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  author Author @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([authorId])
+  @@map("payouts")
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+model AuditLog {
+  id         String   @id @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  ipHash     String   @map("ip_hash")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model LegalDocument {
+  id           String    @id @db.Uuid
+  slug         LegalSlug
+  version      Int
+  bodyMarkdown String    @map("body_markdown")
+  publishedAt  DateTime  @map("published_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([slug, version])
+  @@map("legal_documents")
+}

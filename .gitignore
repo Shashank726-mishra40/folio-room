@@ -1,0 +1,11 @@
+node_modules/
+backend/node_modules/
+dist/
+backend/dist/
+prisma/generated/
+.env
+backend/.env
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

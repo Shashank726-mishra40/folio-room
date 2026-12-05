@@ -1,0 +1,483 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  reader
+  author
+  admin
+}
+
+enum BookCategory {
+  Layout
+  Posters
+  Branding
+  Typography
+}
+
+enum BookStatus {
+  draft
+  pending_review
+  published
+  rejected
+  archived
+}
+
+enum FormatType {
+  ebook
+  paperback
+  hardcover
+}
+
+enum OrderStatus {
+  pending
+  paid
+  failed
+  refunded
+  fulfilled
+}
+
+enum ShippingStatus {
+  processing
+  shipped
+  delivered
+}
+
+enum ReviewStatus {
+  pending
+  approved
+  rejected
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String?  @map("password_hash")
+  googleId     String?  @unique @map("google_id")
+  role         UserRole @default(reader)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  author       Author?
+  carts        Cart[]
+  orders       Order[]
+  entitlements Entitlement[]
+  shelfItems   Shelf[]
+  reviews      Review[]
+  auditLogs    AuditLog[]
+  rentals      Rental[]
+  rentalCart   RentalCartItem[]
+
+  @@map("users")
+}
+
+model Author {
+  id                    String   @id @default(cuid())
+  userId                String   @unique @map("user_id")
+  displayName           String   @map("display_name")
+  slug                  String   @unique
+  bio                   String
+  avatar                String?
+  payoutDetailsEncrypted String? @map("payout_details_encrypted")
+  verified              Boolean  @default(false)
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  books   Book[]
+  payouts Payout[]
+
+  @@map("authors")
+}
+
+model Book {
+  id            String       @id @default(cuid())
+  authorId      String       @map("author_id")
+  title         String
+  slug          String       @unique
+  category      BookCategory
+  year          Int
+  pages         Int
+  edition       String       @default("Digital & Print Edition")
+  curatorScore  Int          @default(48) @map("curator_score") // stored as tenths (49 = 4.9)
+  note          String
+  coverId       String       @map("cover_id")
+  coverImage    String       @map("cover_image")
+  coverColor    String       @map("cover_color")
+  spineColor    String       @map("spine_color")
+  endpaperColor String       @map("endpaper_color")
+  baseTilt      Int          @default(0) @map("base_tilt")
+  featuredOrder Int?         @map("featured_order")
+  status        BookStatus   @default(draft)
+  ebookS3Key    String?      @map("ebook_s3_key")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  author       Author        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  formats      Format[]
+  samples      Sample[]
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+  entitlements    Entitlement[]
+  shelfItems      Shelf[]
+  reviews         Review[]
+  rentalOffer     RentalOffer?
+  rentals         Rental[]
+  rentalCartItems RentalCartItem[]
+
+  @@index([category, status])
+  @@index([featuredOrder])
+  @@map("books")
+}
+
+model Format {
+  id             String     @id @default(cuid())
+  bookId         String     @map("book_id")
+  type           FormatType
+  priceMinor     Int        @map("price_minor")
+  salePriceMinor Int?       @map("sale_price_minor")
+  currency       String     @default("INR")
+  stock          Int?
+  isActive       Boolean    @default(true) @map("is_active")
+
+  book         Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+  entitlements Entitlement[]
+
+  @@unique([bookId, type])
+  @@map("formats")
+}
+
+model Sample {
+  id         String  @id @default(cuid())
+  bookId     String  @map("book_id")
+  pageNumber Int     @map("page_number")
+  content    String
+  isPreview  Boolean @default(true) @map("is_preview")
+
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, pageNumber])
+  @@map("samples")
+}
+
+model Cart {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  guestToken String?  @unique @map("guest_token")
+  currency   String   @default("INR")
+  couponCode String?  @map("coupon_code")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id       String @id @default(cuid())
+  cartId   String @map("cart_id")
+  bookId   String @map("book_id")
+  formatId String @map("format_id")
+  quantity Int    @default(1)
+
+  cart   Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  format Format @relation(fields: [formatId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, formatId])
+  @@map("cart_items")
+}
+
+model Coupon {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  discountType      String    @map("discount_type") // percent | flat
+  discountValue     Int       @map("discount_value") // percent (1..90) or minor units
+  minOrderMinor     Int       @default(0) @map("min_order_minor")
+  maxUses           Int       @default(100) @map("max_uses")
+  usedCount         Int       @default(0) @map("used_count")
+  expiresAt         DateTime? @map("expires_at")
+  applicableBookIds String?   @map("applicable_book_ids") // JSON array of book ids or null for all
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@map("coupons")
+}
+
+model Order {
+  id                       String          @id @default(cuid())
+  orderNumber              String          @unique @map("order_number")
+  userId                   String          @map("user_id")
+  status                   OrderStatus     @default(pending)
+  subtotalMinor            Int             @map("subtotal_minor")
+  taxMinor                 Int             @map("tax_minor")
+  cgstMinor                Int             @default(0) @map("cgst_minor")
+  sgstMinor                Int             @default(0) @map("sgst_minor")
+  igstMinor                Int             @default(0) @map("igst_minor")
+  discountMinor            Int             @default(0) @map("discount_minor")
+  totalMinor               Int             @map("total_minor")
+  currency                 String          @default("INR")
+  couponCode               String?         @map("coupon_code")
+  gateway                  String
+  gatewayOrderId           String?         @map("gateway_order_id")
+  gatewayPaymentId         String?         @map("gateway_payment_id")
+  shippingAddressEncrypted String?         @map("shipping_address_encrypted")
+  shippingState            String?         @map("shipping_state")
+  shippingCountry          String          @default("IN") @map("shipping_country")
+  shippingStatus           ShippingStatus? @map("shipping_status")
+  trackingUrl              String?         @map("tracking_url")
+  createdAt                DateTime        @default(now()) @map("created_at")
+  updatedAt                DateTime        @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items        OrderItem[]
+  entitlements Entitlement[]
+  paymentLogs  PaymentLog[]
+  rentals      Rental[]
+
+  @@index([userId, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String     @id @default(cuid())
+  orderId        String     @map("order_id")
+  bookId         String     @map("book_id")
+  formatId       String     @map("format_id")
+  formatType     FormatType @map("format_type")
+  unitPriceMinor Int        @map("unit_price_minor")
+  quantity       Int
+
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  book   Book   @relation(fields: [bookId], references: [id])
+  format Format @relation(fields: [formatId], references: [id])
+
+  @@map("order_items")
+}
+
+model Entitlement {
+  id            String    @id @default(cuid())
+  userId        String    @map("user_id")
+  bookId        String    @map("book_id")
+  formatId      String    @map("format_id")
+  orderId       String    @map("order_id")
+  downloadsUsed Int       @default(0) @map("downloads_used")
+  maxDownloads  Int       @default(5) @map("max_downloads")
+  revokedAt     DateTime? @map("revoked_at")
+  grantedAt     DateTime  @default(now()) @map("granted_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  format Format @relation(fields: [formatId], references: [id], onDelete: Cascade)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId, formatId, orderId])
+  @@map("entitlements")
+}
+
+model Shelf {
+  userId    String   @map("user_id")
+  bookId    String   @map("book_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@id([userId, bookId])
+  @@map("shelves")
+}
+
+model Review {
+  id               String       @id @default(cuid())
+  userId           String       @map("user_id")
+  bookId           String       @map("book_id")
+  rating           Int
+  text             String
+  verifiedPurchase Boolean      @default(false) @map("verified_purchase")
+  status           ReviewStatus @default(pending)
+  authorReply      String?      @map("author_reply")
+  createdAt        DateTime     @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@map("reviews")
+}
+
+model WebhookEvent {
+  id          String   @id @default(cuid())
+  gateway     String
+  eventId     String   @unique @map("event_id")
+  payloadHash String   @map("payload_hash")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("webhook_events")
+}
+
+model PaymentLog {
+  id          String   @id @default(cuid())
+  orderId     String?  @map("order_id")
+  gateway     String
+  event       String
+  status      String
+  referenceId String?  @map("reference_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@map("payment_logs")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String   @map("actor_user_id")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  details     String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  actor User @relation(fields: [actorUserId], references: [id], onDelete: Cascade)
+
+  @@map("audit_logs")
+}
+
+model PlatformSettings {
+  id                String @id @default("default")
+  commissionPercent Int    @default(15) @map("commission_percent")
+  indiaGstPercent   Int    @default(12) @map("india_gst_percent")
+  intlVatPercent    Int    @default(0) @map("intl_vat_percent")
+  fxRatesJson       String @default("{\"INR\":1,\"USD\":0.012,\"EUR\":0.011,\"GBP\":0.0094}") @map("fx_rates_json")
+
+  @@map("platform_settings")
+}
+
+model Payout {
+  id          String   @id @default(cuid())
+  authorId    String   @map("author_id")
+  amountMinor Int      @map("amount_minor")
+  currency    String   @default("INR")
+  status      String   @default("paid")
+  reference   String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  author Author @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("payouts")
+}
+
+// ============================================================================
+// Rental Library Module (Additive Only)
+// ============================================================================
+
+enum RentalStatus {
+  pending_payment
+  active
+  ended
+  cancelled
+  refunded
+}
+
+enum RentalEventType {
+  created
+  paid
+  extended
+  expired
+  refunded
+  cancelled
+}
+
+model RentalOffer {
+  id        String       @id @default(cuid())
+  bookId    String       @unique @map("book_id")
+  isEnabled Boolean      @default(false) @map("is_enabled")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  book  Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  plans RentalPlan[]
+
+  @@map("rental_offers")
+}
+
+model RentalPlan {
+  id           String   @id @default(cuid())
+  offerId      String   @map("offer_id")
+  durationDays Int      @map("duration_days")
+  pricePaise   Int      @map("price_paise")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  offer     RentalOffer      @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  rentals   Rental[]
+  cartItems RentalCartItem[]
+
+  @@map("rental_plans")
+}
+
+model Rental {
+  id               String       @id @default(cuid())
+  userId           String       @map("user_id")
+  bookId           String       @map("book_id")
+  planId           String       @map("plan_id")
+  pricePaise       Int          @map("price_paise")
+  durationDays     Int          @map("duration_days")
+  startsAt         DateTime?    @map("starts_at")
+  endsAt           DateTime?    @map("ends_at")
+  status           RentalStatus @default(pending_payment)
+  orderId          String?      @map("order_id")
+  parentRentalId   String?      @map("parent_rental_id")
+  pendingExpiresAt DateTime?    @map("pending_expires_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book       Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  plan       RentalPlan       @relation(fields: [planId], references: [id])
+  order      Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  events     RentalEvent[]
+  cartTarget RentalCartItem[]
+
+  @@index([userId, bookId, status])
+  @@index([endsAt])
+  @@map("rentals")
+}
+
+model RentalEvent {
+  id        String          @id @default(cuid())
+  rentalId  String          @map("rental_id")
+  type      RentalEventType
+  payload   String
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  rental Rental @relation(fields: [rentalId], references: [id], onDelete: Cascade)
+
+  @@index([rentalId, createdAt])
+  @@map("rental_events")
+}
+
+model RentalCartItem {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  bookId         String   @map("book_id")
+  planId         String   @map("plan_id")
+  mode           String   @default("rent")
+  targetRentalId String?  @map("target_rental_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book         Book       @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  plan         RentalPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  targetRental Rental?    @relation(fields: [targetRentalId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, bookId])
+  @@map("rental_cart_items")
+}

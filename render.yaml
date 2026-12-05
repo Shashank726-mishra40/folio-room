@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: folio-room
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: RENTAL_ENABLED=true npm run server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RENTAL_ENABLED
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CSRF_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true

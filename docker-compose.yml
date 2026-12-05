@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: folio-room-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: folioroom
+      POSTGRES_PASSWORD: folioroom_password
+      POSTGRES_DB: folioroom
+    ports:
+      - "5432:5432"
+    volumes:
+      - folio_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U folioroom -d folioroom"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: folio-room-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4180:4180"
+    environment:
+      NODE_ENV: production
+      PORT: 4180
+      APP_URL: http://localhost:4180
+      DATABASE_URL: postgresql://folioroom:folioroom_password@postgres:5432/folioroom?schema=public
+      JWT_SECRET: ${JWT_SECRET:-dev-change-me-jwt-secret-32-bytes}
+      CSRF_SECRET: ${CSRF_SECRET:-dev-change-me-csrf-secret-32-bytes}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-dev-change-me-encryption-key-32b}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-rzp_test_local}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-rzp_test_secret_local}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-rzp_webhook_secret_local}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_local}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_test_local}
+      SELLER_NAME: ${SELLER_NAME:-Folio Room Editions Pvt. Ltd.}
+      SELLER_GSTIN: ${SELLER_GSTIN:-27AAACF1234F1Z5}
+      SELLER_STATE: ${SELLER_STATE:-MH}
+
+volumes:
+  folio_pg_data:
