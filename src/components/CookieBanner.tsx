@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useApp } from '../context/AppContext';
 
 export const CookieBanner: React.FC = () => {
+  const { focusedBookId } = useApp();
   const [choice, setChoice] = useState<string | null>(() => {
     try {
       return localStorage.getItem('folio_cookie_consent');
@@ -10,7 +12,8 @@ export const CookieBanner: React.FC = () => {
     }
   });
 
-  if (choice) return null;
+  // Hide while a book focus dialog is open so action buttons stay unobstructed
+  if (choice || focusedBookId) return null;
 
   const save = (val: 'essential' | 'all') => {
     try {

@@ -269,6 +269,7 @@ body.focus .book-price-tag {
 
 body.focus .book-price-stack {
   opacity: 0;
+  visibility: hidden;
 }
 
 body.grid .book-price-stack {
@@ -277,11 +278,7 @@ body.grid .book-price-stack {
   transform-origin: top center;
 }
 
-@media (max-width: 1023px) {
-  .subpage-shell {
-    padding-top: 152px;
-  }
-}
+/* Remove hardcoded padding conflicts below; subpage-shell uses live --topbar-h */
 
 body.reduced-motion .book {
   transition: transform 250ms var(--out), opacity 250ms var(--out);
@@ -789,7 +786,7 @@ body.focus .focus-hide {
   height: 100vh;
   height: 100dvh;
   overflow-y: auto;
-  padding: calc(max(112px, 94px + env(safe-area-inset-top))) max(20px, env(safe-area-inset-right)) calc(max(72px, 56px + env(safe-area-inset-bottom))) max(20px, env(safe-area-inset-left));
+  padding: calc(var(--topbar-h, 112px) + 18px) max(20px, env(safe-area-inset-right)) calc(max(72px, 56px + env(safe-area-inset-bottom))) max(20px, env(safe-area-inset-left));
   z-index: 20;
   background: var(--paper);
 }
@@ -820,7 +817,7 @@ body.focus .focus-hide {
 
 @media (max-width: 1023px) {
   .subpage-shell {
-    padding-top: calc(max(134px, 118px + env(safe-area-inset-top)));
+    padding-top: calc(var(--topbar-h, 128px) + 14px);
   }
 }
 

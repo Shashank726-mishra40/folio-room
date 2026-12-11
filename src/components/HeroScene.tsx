@@ -38,7 +38,6 @@ export const HeroScene: React.FC = () => {
   const [turnAngle, setTurnAngle] = useState(348);
   const [quickView, setQuickView] = useState<'front' | 'back' | 'spine' | 'top' | null>('front');
   const [autoTurn, setAutoTurn] = useState(false);
-  const [turnBarPos, setTurnBarPos] = useState({ x: 400, top: 600 });
   const [tooltip, setTooltip] = useState<{ title: string; author: string; x: number; y: number; visible: boolean }>({
     title: '',
     author: '',
@@ -51,6 +50,7 @@ export const HeroScene: React.FC = () => {
   const [headlineRevealed, setHeadlineRevealed] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const focusStageSlotRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<FolioPhysicsEngine | null>(null);
   const bookElRefs = useRef<Array<HTMLDivElement | null>>([]);
   const shadowElRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -73,6 +73,43 @@ export const HeroScene: React.FC = () => {
 
   useEffect(() => {
     document.body.classList.toggle('focus', focusedIdx !== -1);
+  }, [focusedIdx]);
+
+  // Measure the dedicated left-column focus slot so the 3D book scales cleanly without colliding
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (focusedIdx === -1) {
+      eng.setFocusSlotRect(null);
+      return;
+    }
+
+    const syncSlot = () => {
+      const el = focusStageSlotRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        eng.setFocusSlotRect({
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2,
+          width: r.width,
+          height: r.height
+        });
+      }
+    };
+
+    const raf = requestAnimationFrame(syncSlot);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && focusStageSlotRef.current) {
+      ro = new ResizeObserver(syncSlot);
+      ro.observe(focusStageSlotRef.current);
+    }
+    window.addEventListener('resize', syncSlot, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', syncSlot);
+    };
   }, [focusedIdx]);
 
   useEffect(() => {
@@ -179,7 +216,7 @@ export const HeroScene: React.FC = () => {
       onAngleChange: (deg) => setTurnAngle(deg),
       onQuickViewChange: (v) => setQuickView(v),
       onAutoTurnStop: () => setAutoTurn(false),
-      onFocusLayoutUpdate: (x, topPx) => setTurnBarPos({ x, top: topPx })
+      onFocusLayoutUpdate: () => undefined
     });
     eng.reducedMotion = reducedMotion;
 
@@ -741,250 +778,271 @@ export const HeroScene: React.FC = () => {
         </div>
       </main>
 
-      {/* Focus View Controls + Side Panel */}
+      {/* Focus View Workspace: Left 3D Preview Slot + Controls, Right Dedicated Details Panel */}
       {focusedBook && (
-        <>
-          <button
-            ref={focusCloseBtnRef}
-            type="button"
-            onClick={closeFocus}
-            aria-label="Close focus view"
-            className="fixed top-[62px] md:top-5 left-4 md:left-8 w-[42px] h-[42px] rounded-full grid place-items-center z-50 shadow-lg"
-            style={{ background: 'var(--btn-bg)', color: 'var(--btn-ink)' }}
-          >
-            ×
-          </button>
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="focus-title"
+          className="focus-shell fixed inset-x-0 bottom-0 z-30 flex flex-col pointer-events-none box-border px-3 sm:px-6 lg:px-8 pb-2"
+          style={{ top: 'calc(var(--topbar-h, 102px) + 6px)' }}
+        >
+          <div className="focus-workspace flex-1 min-h-0 w-full max-w-[1320px] mx-auto grid grid-cols-1 md:grid-cols-[minmax(280px,45%)_minmax(0,1fr)] xl:grid-cols-[minmax(360px,48%)_minmax(0,1fr)] gap-3 sm:gap-5 lg:gap-10 items-stretch overflow-y-auto md:overflow-hidden py-1 sm:py-2">
+            {/* Left Column: 3D Book Stage Slot + Preview Controls strictly below it */}
+            <div className="focus-stage-col flex flex-col items-center justify-between min-w-0 w-full min-h-[260px] sm:min-h-[310px] md:min-h-0 md:h-full">
+              <div
+                ref={focusStageSlotRef}
+                className="focus-stage-slot w-full flex-1 min-h-[205px] sm:min-h-[245px] md:min-h-[280px] pointer-events-none"
+                aria-hidden="true"
+              />
 
-          {/* 360° Turn Bar directly under the focused book */}
-          <div
-            className="fixed z-50 flex items-center gap-1.5 px-2 py-1 rounded-full border shadow-xl"
-            style={{
-              left: engineRef.current?.isMobile ? '50%' : `${turnBarPos.x}px`,
-              top: `${turnBarPos.top}px`,
-              transform: 'translateX(-50%)',
-              background: 'var(--surface)',
-              borderColor: 'var(--line)',
-              backdropFilter: 'blur(14px)',
-              maxWidth: 'calc(100vw - 24px)'
-            }}
-            role="region"
-            aria-label="360-degree book turn controls"
-          >
-            <div className="inline-flex gap-0.5" role="group" aria-label="Quick 3D views">
-              {(['front', 'back', 'spine', 'top'] as const).map((v) => (
+              {/* 360° Turn Controls docked cleanly below the focused book */}
+              <div
+                className="focus-turn-bar shrink-0 mt-2 pointer-events-auto flex flex-wrap items-center justify-center gap-1 px-2.5 py-1 rounded-full border shadow-lg max-w-full box-border"
+                style={{
+                  background: 'var(--surface-solid)',
+                  borderColor: 'var(--line)',
+                  backdropFilter: 'blur(14px)'
+                }}
+                role="region"
+                aria-label="360-degree book turn controls"
+              >
+                <div className="inline-flex gap-0.5" role="group" aria-label="Quick 3D views">
+                  {(['front', 'back', 'spine', 'top'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={quickView === v}
+                      onClick={() => {
+                        const eng = engineRef.current;
+                        if (!eng) return;
+                        eng.focusTurn.autoTurn = false;
+                        setAutoTurn(false);
+                        if (v === 'front') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 0), 0, 'front');
+                        else if (v === 'back') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 180), 0, 'back');
+                        else if (v === 'spine') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 90), 0, 'spine');
+                        else eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 0), -72, 'top');
+                      }}
+                      className="px-2.5 py-1 rounded-full text-xs font-medium capitalize"
+                      style={{
+                        background: quickView === v ? 'var(--btn-bg)' : 'transparent',
+                        color: quickView === v ? 'var(--btn-ink)' : 'var(--mute-aa)'
+                      }}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+                <span className="w-[1px] h-4" style={{ background: 'var(--line)' }} aria-hidden="true" />
                 <button
-                  key={v}
                   type="button"
-                  aria-pressed={quickView === v}
+                  disabled={reducedMotion}
+                  aria-pressed={autoTurn}
                   onClick={() => {
                     const eng = engineRef.current;
-                    if (!eng) return;
-                    eng.focusTurn.autoTurn = false;
-                    setAutoTurn(false);
-                    if (v === 'front') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 0), 0, 'front');
-                    else if (v === 'back') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 180), 0, 'back');
-                    else if (v === 'spine') eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 90), 0, 'spine');
-                    else eng.setFocusAngle(eng.nearestDeg(eng.focusTurn.ry, 0), -72, 'top');
+                    if (!eng || reducedMotion) return;
+                    const next = !autoTurn;
+                    eng.focusTurn.autoTurn = next;
+                    setAutoTurn(next);
+                    if (next && eng.books[focusedIdx]) eng.books[focusedIdx].settled = false;
                   }}
-                  className="px-2.5 py-1 rounded-full text-xs font-medium capitalize"
+                  className="px-2.5 py-1 rounded-full border text-xs font-medium disabled:opacity-40"
                   style={{
-                    background: quickView === v ? 'var(--btn-bg)' : 'transparent',
-                    color: quickView === v ? 'var(--btn-ink)' : 'var(--mute-aa)'
+                    borderColor: autoTurn ? 'var(--btn-bg)' : 'var(--line)',
+                    background: autoTurn ? 'var(--btn-bg)' : 'transparent',
+                    color: autoTurn ? 'var(--btn-ink)' : 'var(--ink)'
                   }}
                 >
-                  {v}
+                  Turn
                 </button>
-              ))}
+                <span className="text-xs font-semibold tabular-nums min-w-[34px] text-center pr-1">
+                  {turnAngle}°
+                </span>
+              </div>
             </div>
-            <span className="w-[1px] h-4" style={{ background: 'var(--line)' }} aria-hidden="true" />
-            <button
-              type="button"
-              disabled={reducedMotion}
-              aria-pressed={autoTurn}
-              onClick={() => {
-                const eng = engineRef.current;
-                if (!eng || reducedMotion) return;
-                const next = !autoTurn;
-                eng.focusTurn.autoTurn = next;
-                setAutoTurn(next);
-                if (next && eng.books[focusedIdx]) eng.books[focusedIdx].settled = false;
-              }}
-              className="px-2.5 py-1 rounded-full border text-xs font-medium disabled:opacity-40"
+
+            {/* Right Column: Dedicated Details Panel */}
+            <aside
+              className="focus-details-panel pointer-events-auto min-w-0 w-full max-w-full box-border md:my-auto md:max-h-full overflow-y-auto rounded-[22px] md:rounded-[26px] border p-4 sm:p-6 lg:p-7 shadow-xl"
               style={{
-                borderColor: autoTurn ? 'var(--btn-bg)' : 'var(--line)',
-                background: autoTurn ? 'var(--btn-bg)' : 'transparent',
-                color: autoTurn ? 'var(--btn-ink)' : 'var(--ink)'
+                background: 'var(--surface-solid)',
+                borderColor: 'var(--line)',
+                backdropFilter: 'blur(18px)'
               }}
             >
-              Turn
-            </button>
-            <span className="text-xs font-semibold tabular-nums min-w-[34px] text-center pr-1">
-              {turnAngle}°
-            </span>
-          </div>
-
-          {/* Side Metadata, Format Picker & Commerce Actions */}
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="focus-title"
-            className="fixed left-4 right-4 bottom-16 max-h-[44dvh] overflow-y-auto md:bottom-auto md:left-[57%] md:top-[52%] md:right-[5vw] md:-translate-y-1/2 md:max-h-[72dvh] pr-1 max-w-lg z-40"
-          >
-            <div className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: 'var(--mute-aa)' }}>
-              {focusedBook.category} · {focusedBook.year}
-            </div>
-            <h2
-              id="focus-title"
-              className="font-tight font-semibold leading-tight tracking-tight mb-1.5 wrap-anywhere"
-              style={{ fontSize: 'clamp(28px, 4vw, 62px)' }}
-            >
-              {focusedBook.title}
-            </h2>
-            <div className="text-sm md:text-base mb-4 wrap-anywhere" style={{ color: 'var(--mute-aa)' }}>
-              by{' '}
-              <Link to={`/authors/${focusedBook.author.slug}`} className="underline underline-offset-2" style={{ color: 'var(--ink)' }}>
-                {focusedBook.author.name}
-              </Link>{' '}
-              · <Link to={`/books/${focusedBook.slug}`} className="underline underline-offset-2 text-xs">Full page ↗</Link>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3 sm:gap-4 py-3 border-y mb-4 text-sm" style={{ borderColor: 'var(--line)' }}>
-              <div className="min-w-0">
-                <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Pages</div>
-                <strong>{focusedBook.pages}</strong>
+              {/* Section 1: Category · Year + Close Button */}
+              <div className="flex items-start justify-between gap-3 mb-2 min-w-0">
+                <div className="text-xs font-semibold uppercase tracking-widest min-w-0 wrap-anywhere pt-1.5" style={{ color: 'var(--mute-aa)' }}>
+                  {focusedBook.category} · {focusedBook.year}
+                </div>
+                <button
+                  ref={focusCloseBtnRef}
+                  type="button"
+                  onClick={closeFocus}
+                  aria-label="Close focus view"
+                  className="touch-target w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full grid place-items-center text-base font-medium shadow-sm transition hover:scale-105"
+                  style={{ background: 'var(--btn-bg)', color: 'var(--btn-ink)' }}
+                >
+                  ×
+                </button>
               </div>
-              <div className="min-w-0">
-                <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Rating</div>
-                <strong>★ {focusedBook.avgRating} ({focusedBook.reviewCount || 12})</strong>
+
+              {/* Section 2: Title & Author */}
+              <h2
+                id="focus-title"
+                className="font-tight font-semibold leading-[1.08] tracking-tight mb-1.5 wrap-anywhere"
+                style={{ fontSize: 'clamp(24px, 3vw, 52px)' }}
+              >
+                {focusedBook.title}
+              </h2>
+              <div className="text-sm sm:text-base mb-4 wrap-anywhere min-w-0" style={{ color: 'var(--mute-aa)' }}>
+                by{' '}
+                <Link to={`/authors/${focusedBook.author.slug}`} className="underline underline-offset-2" style={{ color: 'var(--ink)' }}>
+                  {focusedBook.author.name}
+                </Link>{' '}
+                · <Link to={`/books/${focusedBook.slug}`} className="underline underline-offset-2 text-xs whitespace-nowrap">Full page ↗</Link>
               </div>
-              <div className="min-w-0">
-                <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Score</div>
-                <strong>{focusedBook.score} / 5</strong>
+
+              {/* Section 3: Metadata Row (Pages / Rating / Score) */}
+              <div className="grid grid-cols-3 gap-2 sm:gap-4 py-3 border-y mb-4 text-sm min-w-0" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Pages</div>
+                  <strong>{focusedBook.pages}</strong>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Rating</div>
+                  <strong>★ {focusedBook.avgRating} ({focusedBook.reviewCount || 12})</strong>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--mute-aa)' }}>Score</div>
+                  <strong>{focusedBook.score} / 5</strong>
+                </div>
               </div>
-            </div>
 
-            <p className="text-[14px] md:text-[15px] leading-relaxed mb-4 max-w-[60ch] wrap-anywhere" style={{ color: 'var(--ink)', opacity: 0.85 }}>
-              {focusedBook.note}
-            </p>
+              {/* Section 4: Book Description */}
+              <p className="text-sm sm:text-[15px] leading-relaxed mb-4 max-w-[60ch] wrap-anywhere" style={{ color: 'var(--ink)', opacity: 0.88 }}>
+                {focusedBook.note}
+              </p>
 
-            {/* Format Selector */}
-            <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Choose book format">
-              {focusedBook.formats.map((fmt) => {
-                const active = !rentTabActive && selectedFormatType === fmt.type;
-                const oos = fmt.stock !== null && fmt.stock <= 0;
-                return (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setRentTabActive(false);
-                      setSelectedFormatType(fmt.type);
-                    }}
-                    className="px-3.5 py-2 rounded-2xl border text-left transition"
-                    style={{
-                      borderColor: active ? 'var(--ink)' : 'var(--line)',
-                      background: active ? 'var(--surface)' : 'transparent'
-                    }}
-                  >
-                    <div className="text-xs font-semibold capitalize">{fmt.type}</div>
-                    <div className="text-xs" style={{ color: oos ? '#c93b2b' : 'var(--mute-aa)' }}>
-                      {oos ? 'Out of stock' : formatMoney(fmt.displayPriceMinor, currency)}
-                    </div>
-                  </button>
-                );
-              })}
-              <BookRentTabButton
-                bookId={focusedBook.id}
-                active={rentTabActive}
-                onSelect={() => setRentTabActive(true)}
-              />
-            </div>
+              {/* Section 5: Available Formats + Rent Tab */}
+              <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Choose book format">
+                {focusedBook.formats.map((fmt) => {
+                  const active = !rentTabActive && selectedFormatType === fmt.type;
+                  const oos = fmt.stock !== null && fmt.stock <= 0;
+                  return (
+                    <button
+                      key={fmt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setRentTabActive(false);
+                        setSelectedFormatType(fmt.type);
+                      }}
+                      className="px-3.5 py-2 rounded-2xl border text-left transition"
+                      style={{
+                        borderColor: active ? 'var(--ink)' : 'var(--line)',
+                        background: active ? 'var(--surface)' : 'transparent'
+                      }}
+                    >
+                      <div className="text-xs font-semibold capitalize">{fmt.type}</div>
+                      <div className="text-xs no-price-break" style={{ color: oos ? '#c93b2b' : 'var(--mute-aa)' }}>
+                        {oos ? 'Out of stock' : formatMoney(fmt.displayPriceMinor, currency)}
+                      </div>
+                    </button>
+                  );
+                })}
+                <BookRentTabButton
+                  bookId={focusedBook.id}
+                  active={rentTabActive}
+                  onSelect={() => setRentTabActive(true)}
+                />
+              </div>
 
-            {rentTabActive ? (
-              <BookRentPanel book={focusedBook} />
-            ) : (
-              <>
-                {/* Spring-animated price display */}
-                {focusedFormat && (
-                  <div key={`${focusedBook.id}-${focusedFormat.id}-${currency}`} className="price-spring mb-4">
-                    <span className="font-tight font-semibold text-2xl">
-                      {formatMoney(focusedFormat.displayPriceMinor, currency)}
-                    </span>
-                    {focusedFormat.displayOriginalMinor && (
-                      <>
-                        <span className="text-sm line-through" style={{ color: 'var(--mute-aa)' }}>
-                          {formatMoney(focusedFormat.displayOriginalMinor, currency)}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-300 text-stone-950">
-                          Sale
-                        </span>
-                      </>
-                    )}
-                    {isOutOfStock && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-600 text-white">
-                        Out of stock
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-2.5">
+              {/* Section 6 & 7: Selected Price + Purchase / Sample / Shelf Actions */}
+              {rentTabActive ? (
+                <BookRentPanel book={focusedBook} />
+              ) : (
+                <>
                   {focusedFormat && (
+                    <div key={`${focusedBook.id}-${focusedFormat.id}-${currency}`} className="price-spring mb-4">
+                      <span className="font-tight font-semibold text-2xl no-price-break">
+                        {formatMoney(focusedFormat.displayPriceMinor, currency)}
+                      </span>
+                      {focusedFormat.displayOriginalMinor && (
+                        <>
+                          <span className="text-sm line-through no-price-break" style={{ color: 'var(--mute-aa)' }}>
+                            {formatMoney(focusedFormat.displayOriginalMinor, currency)}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-300 text-stone-950">
+                            Sale
+                          </span>
+                        </>
+                      )}
+                      {isOutOfStock && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-600 text-white">
+                          Out of stock
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
+                    {focusedFormat && (
+                      <button
+                        type="button"
+                        disabled={isOutOfStock}
+                        onClick={() => void addToCart(focusedBook, focusedFormat.id, bookElRefs.current[focusedIdx])}
+                        className="h-11 px-5 rounded-full text-sm font-medium disabled:opacity-40 w-full sm:w-auto"
+                        style={{ background: 'var(--btn-bg)', color: 'var(--btn-ink)' }}
+                      >
+                        {isOutOfStock ? 'Out of stock' : 'Add to cart'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={isOutOfStock}
-                      onClick={() => void addToCart(focusedBook, focusedFormat.id, bookElRefs.current[focusedIdx])}
-                      className="h-11 px-5 rounded-full text-sm font-medium disabled:opacity-40"
-                      style={{ background: 'var(--btn-bg)', color: 'var(--btn-ink)' }}
+                      onClick={() => openSampleReader(focusedBook)}
+                      className="h-11 px-4 rounded-full text-sm font-medium border w-full sm:w-auto"
+                      style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}
                     >
-                      {isOutOfStock ? 'Out of stock' : 'Add to cart'}
+                      Read sample (R)
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openSampleReader(focusedBook)}
-                    className="h-11 px-4 rounded-full text-sm font-medium border"
-                    style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}
-                  >
-                    Read sample (R)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !coverOpen;
-                      setCoverOpen(next);
-                      engineRef.current?.setFocusOpen(next ? 0.92 : 0);
-                    }}
-                    className="h-11 px-4 rounded-full text-sm font-medium border"
-                    style={{ borderColor: 'var(--line)' }}
-                  >
-                    {coverOpen ? 'Close cover' : 'Open cover'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void toggleShelf(focusedBook, bookElRefs.current[focusedIdx])}
-                    className="h-11 px-4 rounded-full text-sm font-medium border"
-                    style={{
-                      borderColor: shelfIds.includes(focusedBook.id) ? '#1b6b43' : 'var(--line)',
-                      background: shelfIds.includes(focusedBook.id) ? '#1b6b43' : 'transparent',
-                      color: shelfIds.includes(focusedBook.id) ? '#fff' : 'var(--ink)'
-                    }}
-                  >
-                    {shelfIds.includes(focusedBook.id) ? 'On your shelf ✓' : 'Add to shelf'}
-                  </button>
-                </div>
-              </>
-            )}
-          </aside>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !coverOpen;
+                        setCoverOpen(next);
+                        engineRef.current?.setFocusOpen(next ? 0.92 : 0);
+                      }}
+                      className="h-11 px-4 rounded-full text-sm font-medium border w-full sm:w-auto"
+                      style={{ borderColor: 'var(--line)' }}
+                    >
+                      {coverOpen ? 'Close cover' : 'Open cover'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleShelf(focusedBook, bookElRefs.current[focusedIdx])}
+                      className="h-11 px-4 rounded-full text-sm font-medium border w-full sm:w-auto"
+                      style={{
+                        borderColor: shelfIds.includes(focusedBook.id) ? '#1b6b43' : 'var(--line)',
+                        background: shelfIds.includes(focusedBook.id) ? '#1b6b43' : 'transparent',
+                        color: shelfIds.includes(focusedBook.id) ? '#fff' : 'var(--ink)'
+                      }}
+                    >
+                      {shelfIds.includes(focusedBook.id) ? 'On your shelf ✓' : 'Add to shelf'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </aside>
+          </div>
 
-          {/* Bottom Prev / Next Book Navigation */}
-          <div className="focus-prev-next fixed left-1/2 -translate-x-1/2 flex gap-2.5 z-50">
+          {/* Bottom Prev / Next Book Navigation cleanly below grid */}
+          <div className="focus-prev-next shrink-0 pt-2 pb-[max(4px,env(safe-area-inset-bottom))] flex items-center justify-center gap-2.5 pointer-events-auto">
             <button
               type="button"
               onClick={() => stepFocus(-1)}
               aria-label="Previous book"
-              className="touch-target w-11 h-11 rounded-full border grid place-items-center"
+              className="touch-target w-11 h-11 rounded-full border grid place-items-center shadow-sm"
               style={{ background: 'var(--surface-solid)', borderColor: 'var(--line)' }}
             >
               ←
@@ -993,13 +1051,13 @@ export const HeroScene: React.FC = () => {
               type="button"
               onClick={() => stepFocus(1)}
               aria-label="Next book"
-              className="touch-target w-11 h-11 rounded-full border grid place-items-center"
+              className="touch-target w-11 h-11 rounded-full border grid place-items-center shadow-sm"
               style={{ background: 'var(--surface-solid)', borderColor: 'var(--line)' }}
             >
               →
             </button>
           </div>
-        </>
+        </section>
       )}
 
       {/* Bottom Corners */}

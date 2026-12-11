@@ -49,7 +49,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     cartBadgeRef,
     shelfBump,
     cartBump,
-    reducedMotion
+    reducedMotion,
+    focusedBookId
   } = useApp();
 
   const navigate = useNavigate();
@@ -88,12 +89,40 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [shelfOpen, setShelfOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
+  const headerRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const shelfWrapRef = useRef<HTMLDivElement>(null);
   const accountWrapRef = useRef<HTMLDivElement>(null);
   const hoverTimersRef = useRef<Record<string, number>>({});
   const lastResultsRef = useRef<BookDto[]>([]);
+  const searchSeqRef = useRef(0);
+  const searchIntentRef = useRef(false);
+
+  // Publish exact measured header height so Focus view, subpages & mobile search clear the top bar
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof document === 'undefined') return;
+    const syncHeight = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [query, showFilters, user]);
+
+  // Ensure search dropdown & filters close automatically when a book is focused
+  useEffect(() => {
+    if (!focusedBookId) return;
+    searchIntentRef.current = false;
+    searchSeqRef.current += 1;
+    setDropdownOpen(false);
+    setExpandedBook(null);
+    setShowFilters(false);
+  }, [focusedBookId]);
 
   const itemRefs = useRef<Map<string, Search3DItem>>(new Map());
   const expanded3DRef = useRef<Search3DItem>({
@@ -155,6 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       const tag = document.activeElement?.tagName;
       if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
         e.preventDefault();
+        searchIntentRef.current = true;
         searchInputRef.current?.focus();
       }
     };
@@ -196,16 +226,19 @@ export const TopBar: React.FC<TopBarProps> = ({
     if (maxPriceFilter) params.set('maxPrice', String(Number(maxPriceFilter) * 100));
 
     let cancelled = false;
+    const seq = ++searchSeqRef.current;
     void apiFetch<{ items: BookDto[] }>(`/api/books?${params.toString()}`)
       .then((res) => {
-        if (cancelled) return;
+        if (cancelled || seq !== searchSeqRef.current) return;
         lastResultsRef.current = res.items;
         setResults(res.items);
         setSelectedIdx(res.items.length ? 0 : -1);
-        setDropdownOpen(true);
+        if (searchIntentRef.current) {
+          setDropdownOpen(true);
+        }
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || seq !== searchSeqRef.current) return;
         showToast('Search hiccup, try again');
         setResults(lastResultsRef.current);
       });
@@ -237,8 +270,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const openBookTarget = (book: BookDto) => {
+    searchIntentRef.current = false;
+    searchSeqRef.current += 1;
     setDropdownOpen(false);
     setExpandedBook(null);
+    setShowFilters(false);
+    searchInputRef.current?.blur();
     if (isHome && onSelectBookFromSearch) {
       onSelectBookFromSearch(book);
     } else {
@@ -320,8 +357,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   const cartCount =
     (cart?.items.reduce((sum, i) => sum + i.quantity, 0) || 0) + (rentalEnabled ? rentalCart.length : 0);
 
+  const anyPopoverOpen = dropdownOpen || shelfOpen || accountMenuOpen;
+
   return (
-    <header className="site-topbar fixed top-0 left-0 right-0 py-3 md:py-5 flex flex-wrap items-center justify-between gap-2 md:grid md:grid-cols-[1fr_auto_1fr] md:items-start pointer-events-none z-30">
+    <header
+      ref={headerRef}
+      className={`site-topbar fixed top-0 left-0 right-0 py-3 md:py-5 flex flex-wrap items-center justify-between gap-2 md:grid md:grid-cols-[1fr_auto_1fr] md:items-start pointer-events-none ${
+        anyPopoverOpen ? 'z-[70]' : 'z-40'
+      }`}
+    >
       {/* Left: Counter */}
       <div className="pointer-events-auto justify-self-start hidden lg:flex items-center gap-4 pt-2 focus-hide whitespace-nowrap shrink-0">
         <span className="text-[13px] font-medium whitespace-nowrap" style={{ color: 'var(--mute-aa)' }}>
@@ -359,9 +403,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               ref={searchInputRef}
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                searchIntentRef.current = true;
+                setQuery(e.target.value);
+              }}
               onFocus={() => {
-                if (query.trim() || formatFilter || maxPriceFilter) setDropdownOpen(true);
+                searchIntentRef.current = true;
+                if (query.trim() || formatFilter || maxPriceFilter || showFilters) {
+                  setDropdownOpen(true);
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
@@ -412,6 +462,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  searchIntentRef.current = false;
+                  searchSeqRef.current += 1;
                   setQuery('');
                   setDropdownOpen(false);
                   searchInputRef.current?.focus();
@@ -426,6 +478,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => {
+                searchIntentRef.current = true;
                 setShowFilters((v) => !v);
                 setDropdownOpen(true);
               }}
@@ -444,23 +497,26 @@ export const TopBar: React.FC<TopBarProps> = ({
             </kbd>
           </div>
 
-          {/* 3D Search Results Dropdown / Mobile Bottom Sheet */}
+          {/* 3D Search Results Dropdown / Mobile Bounded Drawer */}
           {dropdownOpen && (
             <div
               id="search-results-listbox"
               role="listbox"
               aria-label="Book search results"
-              className="fixed md:absolute left-0 right-0 bottom-0 md:bottom-auto md:top-[calc(100%+10px)] md:left-1/2 md:-translate-x-1/2 w-full md:w-[490px] max-h-[76vh] md:max-h-[640px] overflow-y-auto rounded-t-[22px] md:rounded-[22px] border p-3 shadow-2xl z-[80]"
+              className="fixed left-2 right-2 md:left-1/2 md:right-auto md:-translate-x-1/2 top-[calc(var(--topbar-h,104px)+6px)] bottom-3 md:bottom-auto md:w-[min(510px,calc(100vw-32px))] max-h-[calc(100dvh-var(--topbar-h,104px)-20px)] md:max-h-[min(620px,calc(100dvh-var(--topbar-h,110px)-24px))] overflow-y-auto rounded-[22px] border p-3 shadow-2xl z-[80] box-border"
               style={{ background: 'var(--surface-solid)', borderColor: 'var(--line)', backdropFilter: 'blur(18px)' }}
             >
               {/* Filter & Sort Controls */}
               {showFilters && (
-                <div className="grid grid-cols-3 gap-2 pb-3 mb-3 border-b text-xs" style={{ borderColor: 'var(--line)' }}>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pb-3 mb-3 border-b text-xs" style={{ borderColor: 'var(--line)' }}>
                   <select
                     value={formatFilter}
-                    onChange={(e) => setFormatFilter(e.target.value)}
+                    onChange={(e) => {
+                      searchIntentRef.current = true;
+                      setFormatFilter(e.target.value);
+                    }}
                     aria-label="Filter by format"
-                    className="h-8 px-2 rounded-lg border bg-transparent"
+                    className="h-8 w-full min-w-0 px-2 rounded-lg border bg-transparent"
                     style={{ borderColor: 'var(--line)' }}
                   >
                     <option value="">All Formats</option>
@@ -470,9 +526,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </select>
                   <select
                     value={maxPriceFilter}
-                    onChange={(e) => setMaxPriceFilter(e.target.value)}
+                    onChange={(e) => {
+                      searchIntentRef.current = true;
+                      setMaxPriceFilter(e.target.value);
+                    }}
                     aria-label="Filter by max price"
-                    className="h-8 px-2 rounded-lg border bg-transparent"
+                    className="h-8 w-full min-w-0 px-2 rounded-lg border bg-transparent"
                     style={{ borderColor: 'var(--line)' }}
                   >
                     <option value="">Any Price</option>
@@ -482,9 +541,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </select>
                   <select
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value)}
+                    onChange={(e) => {
+                      searchIntentRef.current = true;
+                      setSortBy(e.target.value);
+                    }}
                     aria-label="Sort results"
-                    className="h-8 px-2 rounded-lg border bg-transparent"
+                    className="h-8 w-full min-w-0 px-2 rounded-lg border bg-transparent"
                     style={{ borderColor: 'var(--line)' }}
                   >
                     <option value="relevance">Relevance</option>
@@ -499,20 +561,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               {/* Expanded 260px 3D Preview above results */}
               {expandedBook && (
                 <div className="flex flex-col items-center gap-3 pb-4 mb-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                  <div className="w-full flex items-center justify-between gap-2">
+                  <div className="w-full flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => setExpandedBook(null)}
-                      className="px-3 py-1 rounded-full border text-xs font-medium"
+                      className="px-3 py-1 rounded-full border text-xs font-medium shrink-0 whitespace-nowrap"
                       style={{ borderColor: 'var(--line)', background: 'var(--paper-2)' }}
                     >
                       Collapse ×
                     </button>
-                    <div className="font-tight font-semibold text-sm truncate">{expandedBook.title}</div>
+                    <div className="font-tight font-semibold text-sm truncate min-w-0 flex-1 text-center">{expandedBook.title}</div>
                     <button
                       type="button"
                       onClick={() => openBookTarget(expandedBook)}
-                      className="px-3 py-1 rounded-full text-xs font-medium"
+                      className="px-3 py-1 rounded-full text-xs font-medium shrink-0 whitespace-nowrap"
                       style={{ background: 'var(--btn-bg)', color: 'var(--btn-ink)' }}
                     >
                       Open book
@@ -614,7 +676,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           const item = itemRefs.current.get(bk.id);
                           if (!item?.userPicked) setResultView(bk.id, 'front', false);
                         }}
-                        className={`grid grid-cols-[106px_1fr] gap-3 p-2.5 rounded-2xl border transition ${
+                        className={`grid grid-cols-[92px_minmax(0,1fr)] sm:grid-cols-[106px_minmax(0,1fr)] gap-3 p-2.5 rounded-2xl border transition min-w-0 box-border ${
                           isSelected ? 'scale-[1.01]' : ''
                         }`}
                         style={{

@@ -109,7 +109,7 @@ export const BookDetailPage: React.FC = () => {
                 <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-10 items-start mb-16">
+              <div className="grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] gap-8 lg:gap-10 items-start mb-16">
                 <div className="flex justify-center py-4" style={{ perspective: '1200px' }}>
                   <div
                     className="mini3d"
@@ -126,14 +126,14 @@ export const BookDetailPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
+                <div className="min-w-0 max-w-full box-border">
                   <div className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: 'var(--mute-aa)' }}>
                     {book.category} · {book.year}
                   </div>
-                  <h1 className="font-tight font-semibold text-4xl md:text-5xl tracking-tight mb-2">
+                  <h1 className="font-tight font-semibold text-3xl sm:text-4xl md:text-5xl tracking-tight mb-2 wrap-anywhere">
                     {book.title}
                   </h1>
-                  <p className="text-base mb-5" style={{ color: 'var(--mute-aa)' }}>
+                  <p className="text-base mb-5 wrap-anywhere" style={{ color: 'var(--mute-aa)' }}>
                     by{' '}
                     <Link to={`/authors/${book.author.slug}`} className="underline" style={{ color: 'var(--ink)' }}>
                       {book.author.name}

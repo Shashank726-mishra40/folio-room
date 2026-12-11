@@ -124,6 +124,7 @@ export class FolioPhysicsEngine {
   public books: HeroBookNode[] = [];
   public searchItems: Search3DItem[] = [];
   public expandedItem: Search3DItem | null = null;
+  public focusSlotRect: { x: number; y: number; width: number; height: number } | null = null;
 
   private readonly RING_SAMPLES = 720;
   private ringX = new Float32Array(721);
@@ -212,7 +213,39 @@ export class FolioPhysicsEngine {
     };
   }
 
+  public setFocusSlotRect(rect: { x: number; y: number; width: number; height: number } | null): void {
+    this.focusSlotRect = rect;
+    for (let i = 0; i < this.books.length; i++) {
+      this.books[i].settled = false;
+    }
+    this.emitFocusLayout();
+    this.start();
+  }
+
   public getFocusLayout(): { s: number; x: number; y: number } {
+    if (this.focusSlotRect && this.focusSlotRect.width > 40 && this.focusSlotRect.height > 40) {
+      const rect = this.focusSlotRect;
+      // Keep ample headroom horizontally for open front cover & vertically above Turn controls
+      const openHeadroom = this.isMobile ? 0.42 : 0.44;
+      const heightHeadroom = this.isMobile ? 0.72 : 0.80;
+      const maxByW = (rect.width * openHeadroom) / this.BW;
+      const maxByH = (rect.height * heightHeadroom) / this.BH;
+      const fs = clamp(Math.min(1.52, maxByW, maxByH), 0.5, 1.52);
+      const halfBookW = (this.BW * fs) / 2;
+      const openShiftRight =
+        this.focusTurn.open > 0.05 ? this.BW * fs * (this.isMobile ? 0.46 : 0.32) : 0;
+      const x = this.isMobile
+        ? rect.x + openShiftRight
+        : Math.min(rect.x + rect.width * 0.14, rect.x + rect.width * 0.5 - halfBookW - 14);
+      const minLeft = rect.x - rect.width * 0.5 + (this.focusTurn.open > 0.05 ? this.BW * fs * 1.02 : halfBookW + 12);
+      const maxRight = rect.x + rect.width * 0.5 - halfBookW - 12;
+      return {
+        s: fs,
+        x: clamp(x, Math.min(rect.x, minLeft), Math.max(rect.x, maxRight)),
+        y: rect.y
+      };
+    }
+
     if (this.isMobile) {
       const fs = Math.min(1.15, (0.34 * this.H) / this.BH);
       return {
@@ -406,8 +439,11 @@ export class FolioPhysicsEngine {
           b.t.s = fl.s;
           const backShift = this.isMobile
             ? 0
-            : b.p.open * Math.max(0, -Math.cos((this.focusTurn.ry * Math.PI) / 180)) * this.BW * fl.s * 0.95;
-          b.t.x = Math.max(this.BW * fl.s * 0.5 + 24, fl.x - backShift);
+            : b.p.open * Math.max(0, -Math.cos((this.focusTurn.ry * Math.PI) / 180)) * this.BW * fl.s * 0.35;
+          const minX = this.focusSlotRect
+            ? Math.max(24, this.focusSlotRect.x - this.focusSlotRect.width * 0.5 + this.BW * fl.s * (b.p.open > 0.05 ? 1.02 : 0.52))
+            : this.BW * fl.s * 0.5 + 24;
+          b.t.x = Math.max(minX, fl.x - backShift);
           b.t.y = fl.y;
           if (this.focusTurn.autoTurn && !this.reducedMotion) {
             this.focusTurn.ry += 20 * dt;
